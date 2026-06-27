@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WebSocket Client</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; background: #111; color: #eee; }
+    h1 { font-size: 1.3rem; }
+    #status { font-size: 0.85rem; padding: 0.25rem 0.5rem; border-radius: 4px; display: inline-block; }
+    .connected { background: #1b5e20; color: #a5d6a7; }
+    .disconnected { background: #b71c1c; color: #ef9a9a; }
+    #log { background: #1e1e1e; border: 1px solid #333; border-radius: 6px; padding: 0.75rem; height: 20rem; overflow-y: auto; font-family: monospace; font-size: 0.8rem; }
+    #log p { margin: 0.25rem 0; }
+    .sep { color: #444; }
+    .in { color: #81c784; }
+    .out { color: #64b5f6; }
+    .broadcast { color: #ffb74d; }
+    .sys { color: #90a4ae; }
+    #form { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
+    #form input { flex: 1; padding: 0.5rem; border-radius: 4px; border: 1px solid #444; background: #1e1e1e; color: #eee; }
+    #form button { padding: 0.5rem 1rem; border-radius: 4px; border: none; background: #1565c0; color: #fff; cursor: pointer; }
+    #form button:disabled { opacity: 0.4; cursor: default; }
+  </style>
+</head>
+<body>
+  <h1>WebSocket <span id="status" class="disconnected">disconnected</span></h1>
+
+  <div id="log">
+    <p class="sys">Waiting for connection…</p>
+  </div>
+
+  <form id="form">
+    <input id="input" type="text" placeholder="Type a message…" disabled>
+    <button id="sendBtn" disabled>Send</button>
+    <button id="closeBtn" type="button" disabled>Close</button>
+  </form>
+
+  <script>
+    const $log = document.getElementById('log');
+    const $status = document.getElementById('status');
+    const $input = document.getElementById('input');
+    const $sendBtn = document.getElementById('sendBtn');
+    const $closeBtn = document.getElementById('closeBtn');
+    const $form = document.getElementById('form');
+
+    let socket = null;
+
+    function log(text, cls = '') {
+      const p = document.createElement('p');
+      if (cls) p.className = cls;
+      p.textContent = text;
+      $log.appendChild(p);
+      $log.scrollTop = $log.scrollHeight;
+    }
+
+    function setStatus(connected) {
+      $status.textContent = connected ? 'connected' : 'disconnected';
+      $status.className = connected ? 'connected' : 'disconnected';
+      $input.disabled = !connected;
+      $sendBtn.disabled = !connected;
+      $closeBtn.disabled = !connected;
+    }
+
+    function connect() {
+      if (socket) socket.close();
+
+      socket = new WebSocket('ws://localhost:1337');
+
+      socket.onopen = () => {
+        log('→ CONNECTED', 'out');
+        setStatus(true);
+
+        socket.send(JSON.stringify({
+          type: 'greeting',
+          user: 'Client',
+          message: 'Hello from the browser!',
+        }));
+      };
+
+      socket.onmessage = (event) => {
+        let data;
+        try { data = JSON.parse(event.data); } catch { data = { raw: event.data }; }
+
+        const tag = data.from === 'broadcast' ? 'broadcast' : 'in';
+        log(`← ${JSON.stringify(data)}`, tag);
+
+        // If the server tells us how many clients are connected, show it
+        if (data.clientsConnected !== undefined) {
+          log(`  ⓘ  clients online: ${data.clientsConnected}`, 'sep');
+        }
+      };
+
+      socket.onclose = (event) => {
+        log(`→ CLOSED (code=${event.code})`, 'out');
+        setStatus(false);
+        socket = null;
+      };
+
+      socket.onerror = (err) => {
+        log(`⚠ ERROR: ${err.type}`, 'sys');
+      };
+    }
+
+    // ── Connect immediately ──
+    connect();
+
+    // ── Send messages ──
+    $form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!socket || socket.readyState !== WebSocket.OPEN) return;
+
+      const text = $input.value.trim();
+      if (!text) return;
+
+      log(`→ ${text}`, 'out');
+      socket.send(JSON.stringify({ message: text, user: 'Client' }));
+      $input.value = '';
+    });
+
+    // ── Manual close ──
+    $closeBtn.addEventListener('click', () => {
+      if (socket) {
+        log('→ closing connection…', 'out');
+        socket.close(1000, 'User clicked close');
+      }
+    });
+
+    // ── Reconnect helper (⌘R / Ctrl+R) ──
+    document.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'r') {
+        e.preventDefault();
+        log('→ reconnecting…', 'sys');
+        connect();
+      }
+    });
+  </script>
+</body>
+</html>
